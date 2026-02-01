@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Humming Search Engine</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h1>🎵 Hum to Search</h1>
+        <p>Upload a recording, and listen to the matches!</p>
+
+        <div class="upload-box">
+            <input type="file" id="audioInput" accept="audio/*">
+            <label for="audioInput" class="file-label">Choose Audio File</label>
+            <span id="fileName">No file chosen</span>
+        </div>
+
+        <button id="searchBtn" onclick="uploadHum()">Find Song 🔍</button>
+
+        <div id="loading" class="hidden">
+            <div class="spinner"></div>
+            <p>Analyzing frequencies...</p>
+        </div>
+
+        <!-- Area to play back your OWN hum -->
+        <div id="humAudioContainer" style="margin-top: 20px;"></div>
+
+        <div id="results" class="hidden">
+            <h2>Best Matches</h2>
+            <ul id="resultsList"></ul>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
