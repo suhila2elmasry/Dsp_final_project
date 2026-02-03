@@ -3,36 +3,158 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Humming Search Engine</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <title>Humming Matcher</title>
+    <style>
+        :root { --bg:#0f1220; --card:#171b2e; --text:#f4f6fb; --accent:#6c7cff; }
+        body {
+            font-family: sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background: var(--card);
+            padding: 40px;
+            border-radius: 16px;
+            text-align: center;
+            width: 400px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        h1 { margin-bottom: 10px; }
+        button {
+            background: var(--accent);
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px;
+            transition: transform 0.1s;
+        }
+        button:active { transform: scale(0.95); }
+        button.recording { background: #ff4757; animation: pulse 1s infinite; }
+        .hidden { display: none; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        .result {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 8px;
+            display: none;
+        }
+        .audio-label {
+            display: block;
+            margin-top: 15px;
+            font-size: 14px;
+            color: #888;
+            text-align: left;
+        }
+        audio { width: 100%; margin-top: 5px; height: 35px; }
+    </style>
 </head>
 <body>
     <div class="container">
-        <h1>🎵 Hum to Search</h1>
-        <p>Upload a recording, and listen to the matches!</p>
+        <h1>🎵 Hum & Find</h1>
+        <p>Hum a melody or upload a file</p>
 
-        <div class="upload-box">
-            <input type="file" id="audioInput" accept="audio/*">
-            <label for="audioInput" class="file-label">Choose Audio File</label>
-            <span id="fileName">No file chosen</span>
-        </div>
+        <button id="recordBtn" onclick="toggleRecording()">🎤 Record</button>
+        <button onclick="document.getElementById('fileInput').click()">📂 Upload</button>
 
-        <button id="searchBtn" onclick="uploadHum()">Find Song 🔍</button>
+        <!-- Hidden File Input -->
+        <input type="file" id="fileInput" class="hidden" accept="audio/*" onchange="uploadFile(this.files[0])">
 
-        <div id="loading" class="hidden">
-            <div class="spinner"></div>
-            <p>Analyzing frequencies...</p>
-        </div>
+        <div id="status" style="margin-top:15px; color:#888;">Ready</div>
 
-        <!-- Area to play back your OWN hum -->
-        <div id="humAudioContainer" style="margin-top: 20px;"></div>
+        <!-- Result Box -->
+        <div id="resultBox" class="result">
+            <h3 id="songName" style="color:var(--accent); margin:0 0 5px;">--</h3>
+            <small id="score">Confidence: --</small>
 
-        <div id="results" class="hidden">
-            <h2>Best Matches</h2>
-            <ul id="resultsList"></ul>
+            <span class="audio-label">🎤 Your Humming:</span>
+            <audio id="humPlayer" controls></audio>
+
+            <span class="audio-label">🎵 Matched Song:</span>
+            <audio id="songPlayer" controls></audio>
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script>
+        let mediaRecorder, chunks = [];
+
+        async function toggleRecording() {
+            let btn = document.getElementById('recordBtn');
+
+            // Check if recording is already active
+            if (!mediaRecorder || mediaRecorder.state === "inactive") {
+                try {
+                    let stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+                    chunks = [];
+
+                    mediaRecorder.ondataavailable = e => chunks.push(e.data);
+
+                    // STOP EVENT: Generates a unique filename
+                    mediaRecorder.onstop = () => {
+                        let uniqueName = "rec_" + new Date().getTime() + ".wav";
+                        let blob = new Blob(chunks, { type: 'audio/wav' });
+                        uploadFile(blob, uniqueName);
+                    };
+
+                    mediaRecorder.start();
+                    btn.innerText = "Stop";
+                    btn.classList.add("recording");
+                    document.getElementById('status').innerText = "Recording...";
+                } catch (err) {
+                    alert("Microphone not found or access denied.");
+                    console.error(err);
+                }
+            } else {
+                // Stop Recording
+                mediaRecorder.stop();
+                btn.innerText = "🎤 Record";
+                btn.classList.remove("recording");
+            }
+        }
+
+        function uploadFile(file, filename="upload_default.wav") {
+            let formData = new FormData();
+            formData.append('audio_data', file, filename);
+
+            document.getElementById('status').innerText = "Analyzing...";
+            document.getElementById('resultBox').style.display = 'none';
+
+            // Reset and pause old audio
+            let humPlayer = document.getElementById('humPlayer');
+            let songPlayer = document.getElementById('songPlayer');
+            humPlayer.pause();
+            songPlayer.pause();
+            humPlayer.src = "";
+            songPlayer.src = "";
+
+            fetch('/upload', { method: 'POST', body: formData })
+                .then(r => r.json())
+                .then(data => {
+                    document.getElementById('status').innerText = "Done!";
+                    document.getElementById('resultBox').style.display = 'block';
+
+                    document.getElementById('songName').innerText = data.song_name;
+                    document.getElementById('score').innerText = "Confidence: " + data.confidence;
+
+                    document.getElementById('humPlayer').src = data.hum_url;
+                    document.getElementById('songPlayer').src = data.song_url;
+                })
+                .catch(err => {
+                    console.error(err);
+                    document.getElementById('status').innerText = "Error occurred";
+                });
+        }
+    </script>
 </body>
 </html>

@@ -2,82 +2,86 @@ import os
 import librosa
 import numpy as np
 
-# Audio settings
-SAMPLE_RATE = 22050
-HOP_LENGTH = 512
+# --- SETTINGS ---
+# Lower sample rate/higher hop makes it faster (needed since we now check 12 keys!)
+SAMPLE_RATE = 11025
+HOP_LENGTH = 1024
 
 
-def load_audio_features(path, is_reference=True):
-    """
-    Extracts Chroma features.
-    is_reference=True: Applies Beat Tracking (better for songs).
-    is_reference=False: No beat tracking (better for free-form humming).
-    """
+def extract_chroma(file_path):
     try:
-        y, sr = librosa.load(path, sr=SAMPLE_RATE, mono=True)
+        y, sr = librosa.load(file_path, sr=SAMPLE_RATE, mono=True)
+        y, _ = librosa.effects.trim(y)
 
-        # Separating harmonic component usually helps
-        y_harm = librosa.effects.harmonic(y)
+        if len(y) < sr:  # If less than 1 second
+            return None, "Audio too short"
 
-        # Extract Chroma (Pitch content)
-        chroma = librosa.feature.chroma_cqt(y=y_harm, sr=sr, hop_length=HOP_LENGTH)
+        # Separate harmonics to ignore drums
+        y_harmonic, _ = librosa.effects.hpss(y)
 
-        # Normalize
-        chroma = librosa.util.normalize(chroma, axis=0)
-
-        # For reference songs, we sync to beats to reduce temporal variation
-        if is_reference:
-            tempo, beats = librosa.beat.beat_track(y=y, sr=sr, hop_length=HOP_LENGTH)
-            if len(beats) > 1:
-                chroma = librosa.util.sync(chroma, beats, aggregate=np.mean)
-
-        return chroma
+        # CENS chroma is better for matching humming stats
+        chroma = librosa.feature.chroma_cens(y=y_harmonic, sr=sr, hop_length=HOP_LENGTH)
+        return chroma, None
     except Exception as e:
-        print(f"Error processing {path}: {e}")
-        return None
+        return None, str(e)
 
 
-def compute_dtw_distance(chroma_ref, chroma_query):
-    """
-    Computes DTW distance with Key Invariance (Circular Shift).
-    """
-    best_cost = np.inf
+def match_humming(hum_path, songs_folder):
+    print(f"🔍 Analyzing: {hum_path} (Checking 12 musical keys...)")
 
-    # Try all 12 pitch shifts (to handle singing in different key)
-    for shift in range(12):
-        shifted_query = np.roll(chroma_query, shift, axis=0)
+    hum_chroma, error = extract_chroma(hum_path)
+    if hum_chroma is None:
+        return f"Error: {error}", "0%"
 
-        # We must transpose to shape (N, 12) for librosa dtw
-        D, wp = librosa.sequence.dtw(X=chroma_ref, Y=shifted_query, metric='cosine')
+    best_match = None
+    lowest_cost = float('inf')
 
-        # Normalize cost by path length
-        cost = D[-1, -1] / len(wp)
+    if not os.path.exists(songs_folder):
+        return "Error: Songs folder missing", "0%"
 
-        if cost < best_cost:
-            best_cost = cost
+    songs = [f for f in os.listdir(songs_folder) if f.endswith(('.mp3', '.wav'))]
+    if not songs:
+        return "No songs in DB", "0%"
 
-    return best_cost
+    for song_file in songs:
+        song_path = os.path.join(songs_folder, song_file)
+        song_chroma, _ = extract_chroma(song_path)
 
+        if song_chroma is not None:
+            # --- KEY INVARIANCE TRICK ---
+            # We check the humming against the song 12 times,
+            # shifting the pitch by 1 semitone each time.
 
-def match_hum(hum_path, song_database):
-    """
-    Compares the hum against the pre-loaded database.
-    """
-    query_features = load_audio_features(hum_path, is_reference=False)
+            song_best_cost = float('inf')
 
-    if query_features is None:
-        return []
+            # Check original pitch + 11 shifts
+            for i in range(12):
+                # Roll the chroma vector (Simulate humming higher/lower)
+                shifted_hum = np.roll(hum_chroma, i, axis=0)
 
-    results = []
+                try:
+                    # Subsequence DTW matching
+                    D, wp = librosa.sequence.dtw(shifted_hum, song_chroma, subseq=True)
+                    cost = np.min(D[-1, :]) / wp.shape[0]
 
-    for song_name, song_features in song_database.items():
-        score = compute_dtw_distance(song_features, query_features)
-        # Convert score to a percentage-like match (lower score is better)
-        results.append({
-            "name": song_name,
-            "score": float(score)  # Float for JSON serialization
-        })
+                    if cost < song_best_cost:
+                        song_best_cost = cost
+                except:
+                    pass
 
-    # Sort by lowest score (best match first)
-    results.sort(key=lambda x: x['score'])
-    return results
+            print(f"   vs {song_file}: Cost = {song_best_cost:.4f}")
+
+            if song_best_cost < lowest_cost:
+                lowest_cost = song_best_cost
+                best_match = song_file
+
+    # Threshold for "No Match" (Adjust if needed)
+    if lowest_cost > 0.6:
+        return "No close match found", "Low"
+
+    if best_match:
+        # Simple score conversion
+        score = max(0, 100 - (lowest_cost * 100))
+        return best_match, f"{score:.1f}%"
+
+    return "No match found", "0%"
